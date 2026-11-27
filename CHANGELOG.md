@@ -11,6 +11,39 @@ proyectos nuevos**; ver las advertencias en `readme.md`.
 Las versiones a partir de la 4.0.0 son de este fork; todo número inferior pertenece a
 upstream y está documentado en `changelog-qtranslate-x.md`.
 
+## 5.4.0
+
+### Las entradas vuelven a anunciar todos sus idiomas en `hreflang`
+
+El bucle que emite las anotaciones `hreflang` llevaba una excepción: para las entradas
+(`post`), para sus archivos y para una página concreta identificada por su ID, publicaba
+únicamente `es` y `en` en lugar de los idiomas habilitados. Venía de una instalación
+donde las noticias funcionaban como un blog bilingüe, y en aquel momento describía la
+realidad.
+
+Esa realidad cambió. El blog se migró a una instalación aparte y las entradas que quedan
+están traducidas a los cinco idiomas: responden `200` y sirven contenido propio en cada
+uno, con su slug traducido allí donde existe. La excepción había dejado de proteger nada
+y pasó a ocultar traducciones publicadas y accesibles: un lector francés nunca recibía la
+versión francesa de una noticia porque ninguna página declaraba que existiese.
+
+La página citada por ID tampoco existe ya en la base de datos, de modo que esa parte de
+la condición era código muerto que nadie podía evaluar a `true`.
+
+Se elimina la excepción entera y el bucle emite lo mismo para cualquier tipo de
+contenido. Una anotación que no se emite no es neutra: rompe la reciprocidad que exige
+el estándar, porque la contraparte sí declara la relación y no recibe respuesta, y
+entonces se descarta el grupo completo en lugar de solo el enlace que falta.
+
+### `internal_press` se resuelve sin prefijo de URL
+
+El bloque que reescribe `matched_query` cuando una entrada se localiza por su slug
+traducido solo contemplaba los CPT que llevan su propio nombre como prefijo en la ruta,
+para los que la consulta se arma como `{cpt}={cpt}/{slug}`. `internal_press` se registra
+sin ese prefijo, así que esa forma no le servía y la petición caía al tramo de
+taxonomías, donde no se encontraba. Ahora tiene su propia rama, que fija el tipo y el
+nombre sin anteponer nada.
+
 ## 5.3.0
 
 ### El selector de idioma se ancla también en las páginas de opciones

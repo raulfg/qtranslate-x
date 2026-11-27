@@ -667,15 +667,7 @@ class QtranslateSlug
         $default_href = $this->qts_hreflang_url_for_language($this->default_language);
         echo '<link hreflang="x-default" href="' . esc_url($default_href) . '" rel="alternate" />' . PHP_EOL;
         foreach ($this->get_enabled_languages() as $language) {
-            // Diseccionamos codigo para que no genere hreflang en post magazine / ni archivos de categoria / ni en pagina inicial de sha-magazine (ID 2430)
-            if (get_post_type(get_the_ID()) == 'post' || is_post_type_archive('post') || is_page(2430)) {
-                if ($language == 'es' || $language == 'en') {
-                    echo '<link hreflang="' . $language . '" href="' . esc_url($this->qts_hreflang_url_for_language($language)) . '" rel="alternate" />' . "\n";
-                }
-            } else {
-
-                echo '<link hreflang="' . $language . '" href="' . esc_url($this->qts_hreflang_url_for_language($language)) . '" rel="alternate" />' . "\n";
-            }
+            echo '<link hreflang="' . $language . '" href="' . esc_url($this->qts_hreflang_url_for_language($language)) . '" rel="alternate" />' . "\n";
         }
     }
 
