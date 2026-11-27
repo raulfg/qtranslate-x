@@ -1089,6 +1089,9 @@ class QtranslateSlug
                     if ($post_type1 == 'programas' || $post_type1 == 'suites' || $post_type1 == 'residences' || $post_type1 == 'villas' || $post_type1 == 'proyectos' || $post_type1 == 'promociones') {
                         $request = $post_type1 . '/' . $request;
                         $wp->matched_query = $post_type1 . '=' . $request . '&page=';
+                    } elseif ($post_type1 == 'internal_press') {
+                        // Sin prefijo en la URL (sha_cpts_without_slug); la resolución la hace el tema.
+                        $wp->matched_query = 'internal_press=' . $request . '&name=' . $request;
                     }
                 } else {
                     // Consulta parametrizada: $request proviene de REQUEST_URI y nunca debe interpolarse.
