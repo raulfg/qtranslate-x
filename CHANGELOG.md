@@ -11,6 +11,64 @@ proyectos nuevos**; ver las advertencias en `readme.md`.
 Las versiones a partir de la 4.0.0 son de este fork; todo número inferior pertenece a
 upstream y está documentado en `changelog-qtranslate-x.md`.
 
+## 5.5.0
+
+### Las rutas con segmentos inventados dejan de servir páginas con un `200`
+
+`get_page_id_by_path()` busca primero la ruta completa contra los slugs traducidos. Cuando
+falla, tenía un último recurso que se quedaba solo con el **último segmento** y devolvía
+cualquier entrada con ese `post_name`, sin mirar el estado ni el tipo y con los adjuntos
+incluidos. `filter_request()` sustituía después la consulta por la ruta real de lo
+encontrado, así que `/en/zz/locations/` o `/en/a/b/c/locations/` servían la página
+`locations` con un `200`. Cualquier segmento intermedio inventado era una URL válida: un
+espacio de URLs ilimitado para los rastreadores, que solo la etiqueta canónica contenía.
+
+Ese último recurso se mantiene, porque resuelve enlaces antiguos y slugs de otro idioma
+que tienen tráfico, pero ahora:
+
+- solo devuelve contenido publicado, o privado si el usuario puede verlo;
+- excluye los adjuntos salvo que se busquen adjuntos. Una imagen con el mismo nombre que
+  una página ganaba a la página y la URL acababa redirigiendo al archivo;
+- ordena el resultado, que antes dependía del orden de la base de datos cuando el mismo
+  nombre existía bajo padres distintos;
+- busca primero el slug traducido del idioma actual y solo después el `post_name`. Un
+  slug traducido puede coincidir con el `post_name` de otra página, y la URL acababa
+  sirviendo esa otra página;
+- recuerda qué páginas resolvió así. En `template_redirect` (prioridad 4) se redirige con
+  un `301` al enlace permanente cuando la ruta pedida no coincide con él.
+
+La redirección tiene salvaguardas: solo en `GET` y `HEAD`; nunca en vistas previas,
+feeds, embeds, personalizador ni páginas paginadas o de comentarios; compara las rutas
+decodificadas (los slugs árabes y rusos llegan con `%D8` en mayúsculas y se generan en
+minúsculas, y sin decodificar entrarían en bucle); conserva la cadena de consulta; y solo
+redirige si el enlace permanente resuelve **por la vía estricta** a la misma página. Hay
+slugs traducidos cuyo propio enlace no resuelve: en ese caso la respuesta se deja como
+estaba en lugar de mandar al visitante a un `404`, y de paso queda descartado cualquier
+bucle. Si ya se envió salida (un aviso de PHP con `display_errors` activo), tampoco se
+redirige: la redirección no podría salir y la página quedaría en blanco.
+
+### Una ruta sin ninguna regla ya no acaba en el índice del blog
+
+`query_vars()` repite la resolución de reglas de reescritura con los slugs traducidos,
+que WordPress no conoce, y `filter_request()` sustituye la consulta de WordPress por la
+suya. Para saber si había encontrado algo comprobaba `isset($wp->matched_rule)`, que es
+cierto también con una cadena vacía. Sin ninguna coincidencia aplicaba igualmente la
+**última** regla recorrida con las coincidencias vacías, algo como
+`attachment=&embed=true`; esa consulta pisaba el `404` que WordPress ya había decidido y
+la petición acababa en el índice del blog con un `200` y la portada como canónica.
+
+Ahora `query_vars()` lleva un indicador propio que solo se activa cuando el bucle
+encuentra una regla, y `filter_request()` solo sustituye la consulta en ese caso. Sin
+coincidencia, la petición conserva el `404` de WordPress.
+
+Verificado en un entorno local con una copia de la base de datos de producción, comparando estado,
+redirección y canónica URL a URL antes y después: de 748 URLs reales en cinco idiomas
+solo cambia una, que servía otra página por la coincidencia de nombres y ahora sirve la
+suya; 450 sondas adicionales repartidas por idiomas (segmentos inventados, `/2/`,
+`/page/2/`, `/comment-page-1/`, `/embed/`, `/feed/`, `?replytocom=`) en las que solo
+cambian las rutas inventadas, que pasan a `301` hacia su página o a `404`; y todas las
+redirecciones nuevas llegan en un solo salto a un `200`.
+
 ## 5.4.0
 
 ### Las entradas vuelven a anunciar todos sus idiomas en `hreflang`

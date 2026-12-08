@@ -89,6 +89,21 @@ class QtranslateSlug
     private $plugin_prefix = "";
 
     /**
+     * Indica si query_vars() encontró una regla de reescritura en esta petición. Solo
+     * entonces $wp->matched_query es suyo y filter_request() puede confiar en él.
+     * @var bool
+     */
+    private $rematched = false;
+
+    /**
+     * IDs resueltos por el último recurso de get_page_id_by_path(): solo el último
+     * segmento de la ruta coincidió. La ruta pedida no es la de esa página, así que
+     * redirect_fallback_resolved() lleva al visitante a su enlace permanente.
+     * @var array<int, true>
+     */
+    private $fallback_ids = array();
+
+    /**
      * return the current / temp language
      * @since 1.0
      */
@@ -576,6 +591,8 @@ class QtranslateSlug
         } else {
 
             add_filter('request', array(&$this, 'filter_request'));
+            // Antes que redirect_canonical (10) y que la redirección de CPT del tema (5).
+            add_action('template_redirect', array(&$this, 'redirect_fallback_resolved'), 4);
 
             // adds external style file
             $qts_options = $this->get_options();
@@ -1100,6 +1117,12 @@ class QtranslateSlug
             $wp->request = $request;
 
             // Look for matches.
+            // $matched solo se activa si el bucle encuentra una regla. Antes se comprobaba
+            // isset($wp->matched_rule), que es cierto también con una cadena vacía: sin
+            // coincidencia se aplicaba la última regla recorrida con $matches vacío
+            // (p. ej. «attachment=&embed=true») y la petición acababa en el índice del
+            // blog con un 200 en lugar de un 404.
+            $matched = false;
             $request_match = $request;
             if (empty($request_match)) {
                 // An empty request could only match against ^$ regex
@@ -1107,6 +1130,7 @@ class QtranslateSlug
                     $wp->matched_rule = '$';
                     $query = $rewrite['$'];
                     $matches = array('');
+                    $matched = true;
                 }
             } else if ($req_uri != 'wp-app.php') {
                 foreach ((array) $rewrite as $match => $query) {
@@ -1128,12 +1152,15 @@ class QtranslateSlug
 
                         // Got a match.
                         $wp->matched_rule = $match;
+                        $matched = true;
                         break;
                     }
                 }
             }
 
-            if (isset($wp->matched_rule)) {
+            $this->rematched = $matched;
+
+            if ($matched) {
                 // Trim the query of everything up to the '?'.
 
                 $query = isset($query) ? $query : '';
@@ -1183,9 +1210,11 @@ class QtranslateSlug
     function filter_request($query)
     {
         global $wp_query, $wp;
-        // FIXME: why is this here? it breaks custom variables getter
+        // query_vars() repite la resolución con los slugs traducidos, que WordPress no
+        // conoce, y su resultado sustituye al de WordPress. Solo vale si encontró una
+        // regla: si no, $wp->matched_query no es suyo y pisaría el 404 ya decidido.
         // https://wordpress.org/support/topic/cant-retrieve-public-query-variables
-        if ((isset($wp->matched_query) || empty($query))  && ! isset($query['s'])) {
+        if ((($this->rematched && isset($wp->matched_query)) || empty($query)) && ! isset($query['s'])) {
             $query = wp_parse_args($wp->matched_query);
         }
 
@@ -1368,16 +1397,102 @@ class QtranslateSlug
 
 
     /**
+     * Redirige al enlace permanente cuando la página se resolvió por el último segmento
+     * de una ruta que no es la suya: /en/zz/locations/, /en/a/b/c/locations/ o un slug
+     * de otro idioma. Antes se servía la página con un 200 y cualquier segmento
+     * intermedio inventado era una URL válida, un espacio de URLs ilimitado.
+     *
+     * @return void
+     */
+    public function redirect_fallback_resolved()
+    {
+        if (empty($this->fallback_ids) || ! is_singular()) {
+            return;
+        }
+
+        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper($_SERVER['REQUEST_METHOD']) : 'GET';
+        if (! in_array($method, array('GET', 'HEAD'), true)) {
+            return;
+        }
+
+        if (is_preview() || is_feed() || is_embed() || is_paged() || is_customize_preview()) {
+            return;
+        }
+
+        if ((int) get_query_var('page') > 1 || get_query_var('cpage')) {
+            return;
+        }
+
+        $id = get_queried_object_id();
+        if (! $id || ! isset($this->fallback_ids[$id])) {
+            return;
+        }
+
+        $permalink = get_permalink($id);
+        if (! is_string($permalink) || $permalink === '') {
+            return;
+        }
+
+        $requested_path = isset($_SERVER['REQUEST_URI']) ? strtok(wp_unslash($_SERVER['REQUEST_URI']), '?') : '';
+        $permalink_path = wp_parse_url($permalink, PHP_URL_PATH);
+        if (! is_string($requested_path) || ! is_string($permalink_path)) {
+            return;
+        }
+
+        // Se comparan decodificadas: el navegador envía los slugs árabes y rusos con
+        // %D8 en mayúsculas y WordPress los genera en minúsculas. Sin decodificar nunca
+        // coincidirían y la redirección entraría en bucle.
+        if (untrailingslashit(rawurldecode($requested_path)) === untrailingslashit(rawurldecode($permalink_path))) {
+            return;
+        }
+
+        // Solo se redirige si el enlace permanente resuelve de vuelta a la misma página
+        // por la vía estricta. Hay slugs traducidos cuyo propio enlace no resuelve (da
+        // 404); en ese caso se deja la respuesta como estaba en lugar de mandar al
+        // visitante a un error. De paso, esto impide cualquier bucle de redirecciones.
+        $relative = trim(rawurldecode($permalink_path), '/');
+        $home_path = trim((string) wp_parse_url(get_option('home'), PHP_URL_PATH), '/');
+        if ($home_path !== '') {
+            $relative = trim(preg_replace('#^' . preg_quote($home_path, '#') . '(/|$)#', '', $relative), '/');
+        }
+        $lang = function_exists('qtranxf_getLanguage') ? qtranxf_getLanguage() : $this->get_lang();
+        if ($lang) {
+            $relative = trim(preg_replace('#^' . preg_quote($lang, '#') . '(/|$)#', '', $relative), '/');
+        }
+        $strict_id = $this->get_page_id_by_path($relative, OBJECT, get_post_type($id), false);
+        if ((int) $strict_id !== (int) $id) {
+            return;
+        }
+
+        // Si ya se envió salida (p. ej. un aviso de PHP con display_errors activo), la
+        // redirección no puede salir y el exit dejaría la página en blanco: mejor
+        // servirla como antes.
+        if (headers_sent()) {
+            return;
+        }
+
+        $query_string = (isset($_SERVER['QUERY_STRING']) && $_SERVER['QUERY_STRING'] !== '')
+            ? '?' . wp_unslash($_SERVER['QUERY_STRING'])
+            : '';
+
+        wp_safe_redirect($permalink . $query_string, 301);
+        exit;
+    }
+
+
+
+    /**
      * Retrieves a page id given its path.
      *
      * @param string $page_path Page path
      * @param string $output Optional. Output type. OBJECT, ARRAY_N, or ARRAY_A. Default OBJECT.
      * @param string $post_type Optional. Post type. Default page.
+     * @param bool $allow_fallback Optional. Si es false no se usa el último recurso por el último segmento.
      * @return mixed Null when complete.
      *
-     * @since 1.0 
+     * @since 1.0
      */
-    private function get_page_id_by_path($page_path, $output = OBJECT, $post_type = 'page')
+    private function get_page_id_by_path($page_path, $output = OBJECT, $post_type = 'page', $allow_fallback = true)
     {
         global $wpdb;
 
@@ -1419,12 +1534,33 @@ class QtranslateSlug
 
         if ($foundid) {
             return $foundid;
-        } else {
+        } elseif ($allow_fallback) {
 
+            // Último recurso: buscar solo por el último segmento. Se limita a contenido
+            // publicado (o privado si el usuario puede verlo) y se excluyen los adjuntos
+            // cuando no se buscan adjuntos: una imagen con el mismo nombre que una página
+            // ganaba a la página y la URL acababa en el archivo. El orden hace estable el
+            // resultado cuando el mismo nombre existe bajo padres distintos. Se prueba
+            // primero el slug traducido del idioma actual, que es lo que representa la
+            // URL, y después el post_name: un slug traducido puede coincidir con el
+            // post_name de otra página y la URL acabaría en la página equivocada.
             $last_part = array_pop($parts);
-            $page_id = $wpdb->get_var("SELECT ID FROM $wpdb->posts WHERE post_name = '$last_part' AND (post_type = '$post_type_sql' OR post_type = 'attachment')");
+            if ($post_type === 'attachment') {
+                $where_type = "post_type = 'attachment' AND post_status = 'inherit'";
+            } else {
+                $statuses = array('publish');
+                if (current_user_can('read_private_pages')) {
+                    $statuses[] = 'private';
+                }
+                $where_type = "post_type = '$post_type_sql' AND post_status IN ('" . implode("','", $statuses) . "')";
+            }
+            $page_id = $wpdb->get_var("SELECT ID FROM $wpdb->posts WHERE ID IN (SELECT post_id FROM $wpdb->postmeta WHERE meta_key = '$meta_key' AND meta_value = '$last_part') AND $where_type ORDER BY post_parent = 0 DESC, ID ASC LIMIT 1");
+            if (! $page_id) {
+                $page_id = $wpdb->get_var("SELECT ID FROM $wpdb->posts WHERE post_name = '$last_part' AND $where_type ORDER BY post_parent = 0 DESC, ID ASC LIMIT 1");
+            }
 
             if ($page_id) {
+                $this->fallback_ids[(int) $page_id] = true;
                 return $page_id;
             }
         }
