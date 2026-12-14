@@ -11,6 +11,30 @@ proyectos nuevos**; ver las advertencias en `readme.md`.
 Las versiones a partir de la 4.0.0 son de este fork; todo número inferior pertenece a
 upstream y está documentado en `changelog-qtranslate-x.md`.
 
+## 5.5.1
+
+### La hoja de estilo de los sitemaps vuelve a cargar con Yoast SEO 29
+
+Yoast SEO 29.0 vuelve a enlazar una hoja de estilo en sus sitemaps XML, ahora en CSS
+(`main-sitemap.css`) en lugar de la antigua XSL. `qwpseo_stylesheet_url()`, el filtro de
+`wpseo_stylesheet_url`, sustituía `main-` por `index-`, `qwp-` o `qtx-` para elegir una de
+las XSL propias de cada tipo de sitemap. Con la 28.x ese filtro no llegaba a ejecutarse; con
+la 29 se aplica a la URL del CSS y la convierte en `index-sitemap.css` o `qwp-sitemap.css`,
+que no existen. El resultado era un `404` en la hoja de estilo y los sitemaps se veían como
+XML sin formato. Los rastreadores ignoran la hoja de estilo, así que el SEO no se veía
+afectado.
+
+Ahora el filtro devuelve la URL sin tocar cuando es un `.css`. Las XSL heredadas siguen
+recibiendo su prefijo como antes.
+
+Verificado en un entorno local con Yoast SEO 29.1 y Secure Custom Fields 6.9.11:
+`sitemap_index.xml`, `page-sitemap.xml` e `i18n-index-sitemap.xml` enlazan
+`main-sitemap.css`, que responde `200` con `text/css`; antes del cambio, las tres daban
+`404`. Las cabeceras SEO de 15 páginas en los cinco idiomas son idénticas antes y después
+de la actualización. Además, se comprobó en el editor que los campos de Yoast y de ACF
+(los siete tipos qTranslate, los estándar traducibles, repeaters con wysiwyg en modo
+visual y la página de opciones) guardan y devuelven los cinco idiomas.
+
 ## 5.5.0
 
 ### Las rutas con segmentos inventados dejan de servir páginas con un `200`

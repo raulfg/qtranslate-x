@@ -189,6 +189,10 @@ add_filter( 'wpseo_build_sitemap_post_type', 'qwpseo_build_sitemap_post_type', 5
 */
 function qwpseo_stylesheet_url( $stylesheet )
 {
+	// Yoast 29+ serves a single CSS stylesheet (main-sitemap.css); only the legacy XSL ones have per-prefix variants.
+	if(strpos($stylesheet, '.css') !== false){
+		return $stylesheet;
+	}
 	if(isset($_SERVER['REQUEST_URI']) && strpos($_SERVER['REQUEST_URI'],'sitemap_index.xml') !== false){
 		$pefix = 'index-';
 	}elseif(isset($_SERVER['HTTP_REFERER']) && strpos($_SERVER['HTTP_REFERER'],'i18n-index-sitemap') !== false){
